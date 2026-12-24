@@ -2,12 +2,11 @@
 
 [English](README.md) | 中文
 
-> **工作区级更新（2026-12-24）**：本 profile 的 provider 现在以
-> `discoverRunning: true` 运行，为每个运行中的 WSL 发行版动态注册一个执行主机
-> （`wsl:<发行版>`）。环境由侧栏顶部的全局「工作区环境」下拉选择；旧的会话级
-> Host 选择器（`wsl-host-ui`）已不再加入 bundle。下文描述的是 v0.1.1 的会话级
-> 用法，保留作参考。当前工作区级设计、历史会话与文件面板行为见
-> [实现与验证记录](../docs/wsl-workspace-environment-implementation.zh.md)。
+> **工作区级分支说明**：本分支的 provider 以 `discoverRunning: true` 运行，
+> 为每个运行中的 WSL 发行版动态注册一个执行主机（`wsl:<发行版>`）。环境由侧栏顶部
+> 的全局「工作区环境」下拉选择；旧的会话级 Host 选择器（`wsl-host-ui`）已不再
+> 加入 bundle。下文详细用法描述的是更早的会话级插件，不包含全部工作区级 UI；
+> 本分支是原型，尚未在 `0.4.0-alpha.1` 上重新做端到端验证。
 
 让一个 DSH 会话的工具在本机 WSL Linux 发行版中运行。这个 bundle 会注册
 **WSL Ubuntu** 执行主机、一个只在执行主机上运行的 **`bash` 工具**、DSH 自带的

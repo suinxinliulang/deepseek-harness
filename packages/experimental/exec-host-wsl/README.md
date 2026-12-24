@@ -2,14 +2,14 @@
 
 English | [中文](README.zh.md)
 
-> **Workspace-level update (2026-12-24):** in this profile the provider runs
-> with `discoverRunning: true` and registers one execution host per running WSL
+> **Workspace-level branch note:** the provider in this branch runs with
+> `discoverRunning: true` and registers one execution host per running WSL
 > distribution (`wsl:<distro>`). The environment is selected from the global
 > Workspace environment dropdown in the sidebar; the old session-level Host
-> picker (`wsl-host-ui`) is no longer in the bundle. The rest of this file
-> describes the v0.1.1 session-level use and is kept for reference. See the
-> [implementation and verification record](../docs/wsl-workspace-environment-implementation.zh.md)
-> for the current workspace-level behavior.
+> picker (`wsl-host-ui`) is no longer in the bundle. The detailed usage below
+> describes the earlier session-level plugin and does not include all of the
+> workspace-level UI; this branch is a prototype without a fresh end-to-end
+> verification on 0.4.0-alpha.1.
 
 Run a DSH Session's tools inside a local WSL Linux distribution. The bundle
 registers a **WSL Ubuntu** execution host, an **execution-host-bound `bash`
