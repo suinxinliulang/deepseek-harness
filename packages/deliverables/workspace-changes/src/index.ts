@@ -59,6 +59,50 @@ function eligible(session: Session): string | undefined {
 }
 
 /**
+ * Whether a Session's recorded directory is the Windows UNC bridge for a WSL
+ * workspace. Such a Session's file tools intentionally select the WSL
+ * execution host, but the files are still reachable through that same UNC
+ * path, so their before/after copies can be captured by the local recorder.
+ * @param cwd - Session header directory.
+ * @returns whether the directory addresses a WSL workspace.
+ */
+function isWslWorkspaceDirectory(cwd: string | undefined): boolean {
+  return cwd !== undefined && /^\\\\wsl(?:\.localhost|\$)\\[^\\]+\\./i.test(cwd)
+}
+
+/**
+ * Translate a file-tool target on a WSL execution host to its UNC bridge path
+ * for the local capture store. Other remote hosts return undefined: their
+ * files are not reachable through the local filesystem.
+ * @param target - resolved filesystem target presented by the file tool.
+ * @param actor - tool execution that owns the target, carrying its selected host.
+ * @returns UNC path for a WSL target, otherwise undefined.
+ */
+function wslCapturePath(target: FsTarget, actor: object | undefined): string | undefined {
+  if (actor === undefined) return undefined
+  const host = (actor as { readonly host?: unknown }).host
+  const hostId = typeof host === 'string'
+    ? host
+    : host !== null && typeof host === 'object' && 'id' in host
+      ? (host as { readonly id?: unknown }).id
+      : undefined
+  if (typeof hostId !== 'string' || !hostId.startsWith('wsl:')) return undefined
+  let distro: string
+  try {
+    distro = decodeURIComponent(hostId.slice(4))
+  } catch {
+    return undefined
+  }
+  if (distro === '') return undefined
+  const key = String(target.targetKey)
+  const separator = key.lastIndexOf('\0')
+  if (separator < 0) return undefined
+  const realPath = key.slice(separator + 1)
+  if (!realPath.startsWith('/')) return undefined
+  return `\\\\wsl.localhost\\${distro}\\${realPath.slice(1).replaceAll('/', '\\')}`
+}
+
+/**
  * Resolve the git executable once. On macOS the Xcode stub at `/usr/bin/git`
  * opens an installer dialog instead of running, so it counts as absent until
  * developer tools are selected.
@@ -157,7 +201,8 @@ export function apply(ctx: Context, config: Config): void {
   const capture = async (target: FsTarget, actor: object | undefined): Promise<void> => {
     const recorder = actor === undefined ? undefined : mutations.get(actor)
     if (recorder === undefined) return
-    recorder.capture(ctx.fs.processPath(target))
+    const capturedPath = wslCapturePath(target, actor) ?? ctx.fs.processPath(target)
+    recorder.capture(capturedPath)
     await recorder.settled()
   }
   ctx.on('fs/write-intent', async (target, actor, next) => {
@@ -177,8 +222,13 @@ export function apply(ctx: Context, config: Config): void {
   }, { prepend: true })
   ctx.on('tools/pre-execute', async (exec, next) => {
     const session = exec.agent?.session
-    // A call bound to a non-local host mutates that host's files, not the Session directory.
-    const recorder = session === undefined || exec.host !== undefined ? undefined : recorders.get(session)
+    // A call bound to a non-WSL host mutates files outside the Session
+    // directory. WSL workspaces also use a non-local tool host, but their
+    // Session directory is the UNC view of those same files and file tools
+    // emit capture intents for them, so record that bridge explicitly.
+    const recordable = exec.host === undefined
+      || (session !== undefined && isWslWorkspaceDirectory(session.header.cwd))
+    const recorder = session === undefined || !recordable ? undefined : recorders.get(session)
     if (recorder !== undefined) {
       mutations.set(exec, recorder)
       await recorder.settled()

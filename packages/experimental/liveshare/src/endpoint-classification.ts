@@ -145,15 +145,19 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'workspace/checkResources': 'owner-only', // owner asks which directories of a list exist on the Host
   'workspace/archiveAllSessions': 'owner-only', // owner archives a Workspace's Sessions
   'workspace/create': 'owner-only', // owner creates a Workspace
+  'workspace/createWslWorkspace': 'owner-only', // owner adopts a Linux directory as a Workspace
   'workspace/delete': 'owner-only', // owner deletes a Workspace
   'workspace/initializeDefault': 'owner-only', // owner initializes the default Workspace
   'workspace/insertBefore': 'owner-only', // owner reorders Workspaces
   'workspace/insertSessionBefore': 'owner-only', // owner reorders Sessions
+  'workspace/listWslDirectories': 'owner-only', // owner browses directories in WSL
   'workspace/pinSession': 'owner-only', // owner pins a Session
   'workspace/rename': 'owner-only', // owner renames a Workspace
+  'workspace/setWslEnvironment': 'owner-only', // owner selects the sidebar environment
   'workspace/unarchiveSession': 'owner-only', // owner unarchives a Session
   'workspace/unpinSession': 'owner-only', // owner unpins a Session
   'workspace/updateEnvironment': 'owner-only', // owner replaces a saved environment's resources
+  'workspace/wslEnvironmentState': 'owner-only', // owner reads runnable WSL environments
   'workspaceFiles/changes': 'owner-only', // owner Workspace file access
   'workspaceFiles/list': 'owner-only', // owner Workspace file access'
   'workspaceFiles/read': 'owner-only', // absolute paths reach files outside the Workspace, so no share offers it

@@ -9,7 +9,7 @@ import {
 import clsx from 'clsx'
 import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
 import {
-  AnimatedRows, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
+  AnimatedRows, Button, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
   IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
   IconFlatListOutlineRegular, IconFolderCloseRegular, IconProjectAddOutlineRegular,
   IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular,
@@ -31,6 +31,10 @@ import {
 import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
 import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
 import { WorkspacePickFlow, type WorkspacePickFlowHandle } from '../WorkspacePicker.tsx'
+import {
+  environmentIdOfWorkspacePath, parseWslWorkspacePath, workspacesInEnvironment,
+} from '../wsl-environment.ts'
+import { WslEnvironmentSelector, WslWorkspaceDialog } from './WslEnvironment.tsx'
 import css from './WorkspaceBrowser.module.css'
 
 /**
@@ -46,6 +50,46 @@ const SEARCH_QUERY_MAX_CODE_UNITS = 500
 const SESSION_WATERMARK_BASE = 5
 /** Highest watermark that attention-bearing Sessions raise automatically; Show more and search reveals may exceed it. */
 const SESSION_WATERMARK_AUTO_MAX = 50
+
+/**
+ * Filter the Session list to the active environment. Sessions accounted by a
+ * visible Workspace stay; sessions accounted only by a hidden Workspace are
+ * removed. A loose Session (no Workspace account) follows its own header cwd.
+ * Projection dictionaries stay complete because rows resolve them by id.
+ */
+function sessionListForEnvironment(
+  rawList: SessionListState,
+  rawWorkspaces: readonly WorkspaceView[],
+  visibleWorkspaceIds: ReadonlySet<WorkspaceId>,
+  environmentId: string,
+  legacySessionIds: ReadonlySet<string>,
+): SessionListState {
+  const visibleSessionIds = new Set<string>()
+  for (const id of legacySessionIds) visibleSessionIds.add(id)
+  for (const workspace of rawWorkspaces) {
+    if (!visibleWorkspaceIds.has(workspace.workspaceId)) continue
+    for (const id of workspace.sessionIds) visibleSessionIds.add(id)
+  }
+  const allAccounted = new Set<SessionId>()
+  for (const workspace of rawWorkspaces) {
+    for (const id of workspace.sessionIds) allAccounted.add(id)
+  }
+  for (const id of rawList.ids) {
+    if (visibleSessionIds.has(id) || allAccounted.has(id)) continue
+    const summary = rawList.byId[id]
+    if (summary === undefined) continue
+    const ownEnvironment = summary.cwd === undefined ? 'local' : environmentIdOfWorkspacePath(summary.cwd)
+    if (ownEnvironment === environmentId) visibleSessionIds.add(id)
+  }
+  const ids = rawList.ids.filter(id => visibleSessionIds.has(id))
+  if (ids.length === rawList.ids.length) return rawList
+  const byId: SessionListState['byId'] = {}
+  for (const id of ids) {
+    const summary = rawList.byId[id]
+    if (summary !== undefined) byId[id] = summary
+  }
+  return { ...rawList, ids, byId }
+}
 
 /** Show the blank row plus the first `watermark` non-blank rows, in list order. */
 function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
@@ -808,7 +852,7 @@ interface RemoteSearchState {
 
 /** Flat search body: local metadata matches plus the current Host result page. */
 function SearchResults({
-  useSessions,
+  list,
   useSessionStatus,
   open,
   onUnarchive,
@@ -821,7 +865,9 @@ function SearchResults({
   usePanelInfo,
   useSessionAccess,
   t,
-}: Pick<WorkspaceBrowserProps, 'useSessions' | 'useSessionStatus' | 'open' | 't' | 'usePanelInfo' | 'useSessionAccess'> & {
+}: Pick<WorkspaceBrowserProps, 'useSessionStatus' | 'open' | 't' | 'usePanelInfo' | 'useSessionAccess'> & {
+  /** Session list already filtered to the active workspace environment. */
+  list: SessionListState
   workspaces: readonly WorkspaceView[]
   archivedSessionIds: readonly SessionNode['id'][]
   /** Search matches follow the archived filter selected for the list. */
@@ -833,7 +879,6 @@ function SearchResults({
   resultLimit: number
 }) {
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
-  const list = useSessions(s => s)
   const statuses = useSessionStatus(s => s)
   const currentRemote = remote.query === query
     ? remote
@@ -928,6 +973,7 @@ export function WorkspaceBrowser({
   useSessionAccess,
   useWorkspaceAccess,
   useWorkspaces,
+  useWslEnvironment,
   useStore,
   actions,
   startSession,
@@ -939,6 +985,10 @@ export function WorkspaceBrowser({
   insertWorkspaceBefore,
   unarchiveSession,
   createWorkspace,
+  selectWslEnvironment,
+  refreshWslEnvironment,
+  listWslDirectories,
+  createWslWorkspace,
   searchSessions,
   searchResultLimit,
   useDirectoryFlow,
@@ -958,23 +1008,62 @@ export function WorkspaceBrowser({
   const searchShortcut = shortcuts.find(row => row.id === 'session.search')
   const addShortcut = shortcuts.find(row => row.id === 'workspace.add')
   const shortcutState = useWorkspaceShortcuts(state => state)
-  // Ordering remains live while the rail or search replaces the list body.
-  const list = useSessions(state => state)
-  const storedWorkspaces = useWorkspaces(state => state.items)
+  const rawList = useSessions(state => state)
+  const rawWorkspaces = useWorkspaces(state => state.items)
+  const wslEnvironment = useWslEnvironment(state => state)
+  const storedWorkspaces = useMemo(
+    () => workspacesInEnvironment(rawWorkspaces, wslEnvironment),
+    [rawWorkspaces, wslEnvironment],
+  )
+  const visibleWorkspaceIds = useMemo(
+    () => new Set(storedWorkspaces.map(workspace => workspace.workspaceId)),
+    [storedWorkspaces],
+  )
+  const legacySessionIds = useMemo(
+    () => new Set(
+      wslEnvironment.legacySessions
+        ?.filter(session => session.environmentId === wslEnvironment.activeId)
+        .map(session => session.sessionId) ?? [],
+    ),
+    [wslEnvironment],
+  )
+  const list = useMemo(
+    () => sessionListForEnvironment(rawList, rawWorkspaces, visibleWorkspaceIds, wslEnvironment.activeId, legacySessionIds),
+    [rawList, rawWorkspaces, visibleWorkspaceIds, wslEnvironment.activeId, legacySessionIds],
+  )
   // The resolved name, not `t`, is the memo dependency: the bound seat keeps
   // its identity across a language switch.
   const defaultWorkspaceName = t('workspace.defaultName')
   const workspaces = useMemo(
-    () => storedWorkspaces.map(workspace => ({
-      ...workspace,
-      title: workspaceDisplayTitle(workspace.title, defaultWorkspaceName),
-    })),
-    [storedWorkspaces, defaultWorkspaceName],
+    () => storedWorkspaces.map((workspace) => {
+      const legacyIds = wslEnvironment.legacySessions
+        ?.filter((session) => {
+          if (session.environmentId !== wslEnvironment.activeId) return false
+          return parseWslWorkspacePath(workspace.path)?.linuxPath === session.linuxPath
+        })
+        .map(session => session.sessionId as SessionId) ?? []
+      const sessionIds = legacyIds.length === 0
+        ? workspace.sessionIds
+        : [...workspace.sessionIds, ...legacyIds.filter(id => !workspace.sessionIds.includes(id))]
+      return {
+        ...workspace,
+        sessionIds,
+        title: workspaceDisplayTitle(workspace.title, defaultWorkspaceName),
+      }
+    }),
+    [storedWorkspaces, defaultWorkspaceName, wslEnvironment.activeId, wslEnvironment.legacySessions],
   )
   const workspacePhase = useWorkspaces(state => state.phase)
   const workspaceStreamState = useWorkspaces(state => state.state)
   const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds)
   const pinnedSessionIds = useWorkspaces(state => state.pinnedSessionIds)
+  const activeWslDistro = wslEnvironment.environments.find(
+    option => option.id === wslEnvironment.activeId && option.kind === 'wsl',
+  )?.distro
+  const [wslAddDistro, setWslAddDistro] = useState<string>()
+  const openWslAdd = useCallback((): void => {
+    if (activeWslDistro !== undefined) setWslAddDistro(activeWslDistro)
+  }, [activeWslDistro])
   // Live occupancy of this surface's directory-flow hole (the same source the
   // flow reads): a composition without a picking affordance can add nothing.
   const directoryFlowAvailable = useDirectoryFlow(occupied => occupied)
@@ -1143,6 +1232,11 @@ export function WorkspaceBrowser({
   // The flow below adopts a header action's directory as it adopts one of its own picks. An action that answers
   // after this region is gone finds no flow and adds nothing.
   const addWorkspace = useCallback(async (path: string): Promise<boolean> => await pickFlow.current?.adopt(path) ?? false, [])
+  useEffect(() => {
+    if (!wsPickerOpen || wslEnvironment.activeId === 'local') return
+    closeAddWorkspace()
+    openWslAdd()
+  }, [wsPickerOpen, wslEnvironment.activeId, closeAddWorkspace, openWslAdd])
   const workspaceActionRequest = useWorkspaceActionRequest(value => value)
 
   const openSearchResult = useCallback((sessionId: SessionId): void => {
@@ -1340,7 +1434,7 @@ export function WorkspaceBrowser({
           {/* Adding is the button's one action, so a composition with no
               picking affordance has nothing to offer here: the region hides the
               button rather than leaving a dead one in the header. */}
-          {directoryFlowAvailable && (
+          {(directoryFlowAvailable || activeWslDistro !== undefined) && (
             <Tooltip label={t('workspace.add')} shortcutKeys={addShortcut?.keys} side="bottom" delayMs={500} portal>
               <button
                 ref={wsPlusRef}
@@ -1349,7 +1443,8 @@ export function WorkspaceBrowser({
                 aria-label={t('workspace.add')}
                 aria-keyshortcuts={addShortcut?.aria}
                 onClick={() => {
-                  requestAddWorkspace()
+                  if (wslEnvironment.activeId === 'local') requestAddWorkspace()
+                  else openWslAdd()
                 }}
               >
                 <IconProjectAddOutlineRegular size={wide ? 16 : 18} />
@@ -1373,6 +1468,7 @@ export function WorkspaceBrowser({
           open={wsPickerOpen}
           anchorRef={wsPlusRef}
           useWorkspaces={useWorkspaces}
+          useWslEnvironment={useWslEnvironment}
           createWorkspace={createWorkspace}
           useDirectoryFlow={useDirectoryFlow}
           renderDirectoryFlow={renderDirectoryFlow}
@@ -1384,6 +1480,23 @@ export function WorkspaceBrowser({
           onClose={closePicker}
         />
       </div>
+
+      {wide && (
+        <WslEnvironmentSelector
+          environment={wslEnvironment}
+          t={t}
+          onSelect={selectWslEnvironment}
+          onAddWsl={openWslAdd}
+          onRefresh={refreshWslEnvironment}
+        />
+      )}
+
+      {wide && activeWslDistro !== undefined && storedWorkspaces.length === 0 && (
+        <div className={css.wslEmptyState}>
+          <span>{t('wsl.noWorkspaces', { name: activeWslDistro })}</span>
+          <Button variant="outline" onClick={openWslAdd}>{t('wsl.add')}</Button>
+        </div>
+      )}
 
       {/* The collapsed rail keeps search as its own 36px control. */}
       {!wide && <div className={css.search}>
@@ -1410,10 +1523,10 @@ export function WorkspaceBrowser({
             <SearchResults
               usePanelInfo={usePanelInfo}
               useSessionAccess={useSessionAccess}
-              useSessions={useSessions}
               useSessionStatus={useSessionStatus}
               open={openSearchResult}
               onUnarchive={onSessionUnarchive}
+              list={list}
               workspaces={workspaces}
               archivedSessionIds={archivedSessionIds}
               archivedFilter={archivedFilter}
@@ -1483,6 +1596,18 @@ export function WorkspaceBrowser({
       {workspaceActionRequest !== null && <WorkspaceDialogs key={`${workspaceActionRequest.action}/${workspaceActionRequest.workspaceId}`}
         request={workspaceActionRequest} workspaces={workspaces} deleteWorkspace={deleteWorkspace}
         settleWorkspaceAction={settleWorkspaceAction} t={t} />}
+      <WslWorkspaceDialog
+        open={wslAddDistro !== undefined}
+        distro={wslAddDistro}
+        t={t}
+        listWslDirectories={listWslDirectories}
+        createWslWorkspace={createWslWorkspace}
+        onPicked={(workspace) => {
+          setWslAddDistro(undefined)
+          startSession(workspace.workspaceId, { clearPreviousDraft: false })
+        }}
+        onClose={() => { setWslAddDistro(undefined) }}
+      />
     </div>
   )
 }

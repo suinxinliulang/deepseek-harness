@@ -21,7 +21,8 @@ export type { EnvironmentSource, IWorkspaces, UnavailableDirectorySource, Worksp
 export type {
   DirectoryResource, EnvironmentId, EnvironmentResource, EnvironmentView,
   SessionActivity, SessionActivityItem, SessionActivityKind, SessionActivityKindMap,
-  WorkspaceId, WorkspaceView,
+  WorkspaceId, WorkspaceView, WslDirectoryEntry, WslDirectoryListing, WslDirectoryListRequest,
+  WslEnvironmentOption, WslEnvironmentState, WslLegacySession, WslWorkspaceCreateRequest,
 } from '../types.ts'
 
 type WorkspaceBaselineFrame = Extract<WorkspaceFollowFrame, { type: 'baseline' }>

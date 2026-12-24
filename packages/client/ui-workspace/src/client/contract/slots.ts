@@ -18,10 +18,12 @@ import type { SessionSearchResultItem } from '@deepseek-ai/dsh-api-session-contr
 import type { RemoteHostFacts } from '@deepseek-ai/dsh-api-remotes/client'
 import type {
   EnvironmentResource, EnvironmentView, SessionActivity, WorkspaceId, WorkspaceView,
+  WslDirectoryListing, WslDirectoryListRequest, WslWorkspaceCreateRequest,
 } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { WorkspaceShortcutState } from '../shortcuts.ts'
+import type { WslEnvironmentSnapshot } from '../wsl-environment.ts'
 import type { StartSessionOptions } from '../navigation.ts'
 import type {} from './toast.ts'
 import type { createWorkspaceViewStore } from '../stores.ts'
@@ -334,6 +336,8 @@ export type WorkspaceBrowserInjected = {
     hostInfo: HostObservable<RemoteHostFacts>
     workspaceShortcuts: HostObservable<WorkspaceShortcutState>
     shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
+    /** Effective and remembered Local/WSL workspace environment. */
+    wslEnvironment: HostObservable<WslEnvironmentSnapshot>
   }
   /** Open the browser search and focus its input. */
   requestSearch: () => void
@@ -376,6 +380,14 @@ export type WorkspaceBrowserInjected = {
   unarchiveSession: (sessionId: SessionId) => Promise<void>
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
   createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
+  /** Remember one currently available environment. */
+  selectWslEnvironment: (id: string) => Promise<void>
+  /** Re-probe running WSL distributions. */
+  refreshWslEnvironment: () => Promise<void>
+  /** Browse directories inside a running WSL distribution. */
+  listWslDirectories: (request: WslDirectoryListRequest) => Promise<WslDirectoryListing>
+  /** Adopt an absolute Linux directory in a running WSL distribution. */
+  createWslWorkspace: (request: WslWorkspaceCreateRequest) => Promise<WorkspaceView>
 }
 
 /** The browser's declared viewing store handle, shared with the row actions that write view state. */
@@ -597,7 +609,10 @@ export type WorkspaceBrowserProps =
  * callback; this callback creates only the real Host Workspace. A type alias
  * supplies the implicit index signature required by the registry.
  */
-export type WorkspacePickerInjected = DirectoryPickingInjected & {
+export type WorkspacePickerInjected = Omit<DirectoryPickingInjected, 'hooks'> & {
+  hooks: DirectoryPickingInjected['hooks'] & {
+    wslEnvironment: HostObservable<WslEnvironmentSnapshot>
+  }
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
   createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
 }

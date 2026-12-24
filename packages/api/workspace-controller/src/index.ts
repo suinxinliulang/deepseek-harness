@@ -2,13 +2,16 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { WorkspaceCommands } from './commands.ts'
 import { DirectoryPickerController } from './directory-picker.ts'
 import { WorkspaceFeed, workspaceView } from './feed.ts'
 import { defaultWorkspaceDirectory, validateDocumentsDirectory } from './default-directory.ts'
+import {
+  listWslDirectories, readWslEnvironmentState, setWslEnvironment, wslWorkspacePath,
+} from './wsl-environment.ts'
 import type {
   EnvironmentId,
   EnvironmentResourcesCheckRequest,
@@ -35,6 +38,10 @@ import type {
   WorkspaceUnarchiveSessionRequest,
   WorkspaceUnpinSessionRequest,
   WorkspaceValue,
+  WslDirectoryListRequest,
+  WslDirectoryListing,
+  WslEnvironmentState,
+  WslWorkspaceCreateRequest,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -166,6 +173,53 @@ export class WorkspaceController extends TypertRemoteService {
   @Remote('delete')
   delete(request: WorkspaceDeleteRequest): Promise<WorkspaceDeleteValue> {
     return this.commands.delete(request)
+  }
+
+  /**
+   * Read the currently selectable workspace environments and the remembered
+   * selection. Only already-running WSL distributions appear as options.
+   * @returns effective and remembered environment state.
+   */
+  @Remote('wslEnvironmentState')
+  wslEnvironmentState(): Promise<WslEnvironmentState> {
+    return readWslEnvironmentState()
+  }
+
+  /**
+   * Remember one currently available environment. Selecting a stopped
+   * distribution is refused instead of silently selecting a different one.
+   * @param request - environment id to remember.
+   * @returns the state after the durable write.
+   */
+  @Remote('setWslEnvironment')
+  setWslEnvironment(request: { readonly id: string }): Promise<WslEnvironmentState> {
+    return setWslEnvironment(request.id)
+  }
+
+  /**
+   * List directories inside a running WSL distribution. With no path the
+   * listing starts at that distribution user's home directory.
+   * @param request - distribution and optional Linux directory.
+   * @returns Linux directory listing for the workspace picker.
+   */
+  @Remote('listWslDirectories')
+  listWslDirectories(request: WslDirectoryListRequest): Promise<WslDirectoryListing> {
+    return listWslDirectories(request)
+  }
+
+  /**
+   * Adopt a Linux directory in a running WSL distribution as a Workspace. The
+   * durable path is the UNC bridge spelling for the same directory.
+   * @param request - distribution and absolute Linux directory.
+   * @returns the Workspace and whether this call created it.
+   */
+  @Remote('createWslWorkspace')
+  async createWslWorkspace(request: WslWorkspaceCreateRequest): Promise<WorkspaceCreateValue> {
+    const state = await readWslEnvironmentState()
+    if (!state.environments.some(environment => environment.kind === 'wsl' && environment.distro === request.distro)) {
+      throw new RemoteError('gateway/bad-request', `WSL distribution "${request.distro}" is not running`, {})
+    }
+    return await this.commands.create({ path: wslWorkspacePath(request.distro, request.path) })
   }
 
   /**

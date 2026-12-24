@@ -246,3 +246,75 @@ export type WorkspaceFollowIncrement =
 export type WorkspaceFollowFrame =
   | { readonly type: 'baseline'; readonly value: WorkspaceBaseline }
   | WorkspaceFollowIncrement
+
+/**
+ * One selectable workspace environment. `local` is always present; each
+ * running WSL distribution contributes one `wsl` entry. Stopped distributions
+ * are deliberately absent from this list.
+ */
+export interface WslEnvironmentOption {
+  /** Stable environment id; also the execution-host handle used by WSL sessions. */
+  readonly id: string
+  readonly kind: 'local' | 'wsl'
+  /** Display label, e.g. `本机` or `WSL · Ubuntu`. */
+  readonly label: string
+  /** WSL distribution name; present iff `kind === 'wsl'`. */
+  readonly distro?: string
+}
+
+/**
+ * The effective and remembered workspace environment. `preferredId` survives a
+ * restart; `activeId` falls back to `local` when that remembered WSL
+ * distribution is not currently running. `fallbackFrom` is the unavailable
+ * remembered environment.
+ */
+export interface WslEnvironmentState {
+  readonly activeId: string
+  readonly preferredId: string
+  readonly environments: readonly WslEnvironmentOption[]
+  readonly fallbackFrom?: string
+  /**
+   * Sessions created by the old session-level WSL host selection. Their logs
+   * are never rewritten; the browser shows them in the matching WSL
+   * environment, and resuming one migrates its execution-host handle.
+   */
+  readonly legacySessions?: readonly WslLegacySession[]
+}
+
+/** One legacy session-level WSL session derived from its immutable log. */
+export interface WslLegacySession {
+  readonly sessionId: string
+  readonly environmentId: string
+  /** Linux directory recorded by the legacy `workspace-root/change` event. */
+  readonly linuxPath: string
+}
+
+/** One Linux directory entry returned by the WSL workspace picker. */
+export interface WslDirectoryEntry {
+  readonly name: string
+  readonly path: string
+}
+
+/** One directory listing in a running WSL distribution. */
+export interface WslDirectoryListing {
+  readonly distro: string
+  readonly path: string
+  /** Default starting directory: the WSL user's `$HOME`. */
+  readonly home: string
+  readonly parent?: string
+  readonly directories: readonly WslDirectoryEntry[]
+}
+
+/** Input for browsing directories inside one WSL distribution. */
+export interface WslDirectoryListRequest {
+  readonly distro: string
+  /** Absolute Linux directory; omitted means that distribution's `$HOME`. */
+  readonly path?: string
+}
+
+/** Input for adopting a Linux directory in a running WSL distribution as a Workspace. */
+export interface WslWorkspaceCreateRequest {
+  readonly distro: string
+  /** Absolute Linux directory inside the distribution. */
+  readonly path: string
+}

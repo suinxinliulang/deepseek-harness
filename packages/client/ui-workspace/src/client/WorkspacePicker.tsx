@@ -16,6 +16,7 @@ import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/clie
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import type { DirectoryFlowOwnerProps, WorkspacePickerFactoryProps, WorkspacePickerProps } from './contract/slots.ts'
 import { distinguishingPathSuffixes } from './path-suffix.ts'
+import { workspacesInEnvironment, type WslEnvironmentSnapshot } from './wsl-environment.ts'
 import css from './WorkspacePicker.module.css'
 
 const ADD_WORKSPACE = '::add-workspace'
@@ -31,6 +32,8 @@ export interface WorkspacePickFlowProps {
   anchorRef?: RefObject<HTMLElement | null> | undefined
   /** Selector hook over the workspace list (framework standard hook). */
   useWorkspaces: <S>(selector: (state: WorkspaceSnapshot) => S) => S
+  /** Selector hook over the effective workspace environment. */
+  useWslEnvironment: SnapshotSelectorHook<WslEnvironmentSnapshot>
   /** Adopt a picked host directory as a real Workspace. */
   createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
   /** Bound occupancy selector hook for this surface's directory-flow hole (empty leaves the surface with no add action). */
@@ -76,6 +79,7 @@ export function WorkspacePickFlow({
   open,
   anchorRef,
   useWorkspaces,
+  useWslEnvironment,
   createWorkspace,
   useDirectoryFlow,
   renderDirectoryFlow,
@@ -90,7 +94,12 @@ export function WorkspacePickFlow({
   // Without an owner-provided anchor, the menu remains hidden.
   const absentAnchor = useRef<HTMLElement>(null)
   const workspaceSnapshot = useWorkspaces(state => state)
-  const workspaces = workspaceSnapshot.items
+  const wslEnvironment = useWslEnvironment(state => state)
+  const workspaces = useMemo(
+    () => workspacesInEnvironment(workspaceSnapshot.items, wslEnvironment),
+    [workspaceSnapshot.items, wslEnvironment],
+  )
+  const inWslEnvironment = wslEnvironment.activeId !== 'local'
   const showSearch = !addOnly && workspaces.length > 1
   const [query, setQuery] = useState('')
   if ((!open || !showSearch) && query !== '') setQuery('')
@@ -113,7 +122,11 @@ export function WorkspacePickFlow({
   // entry simply is not there (the seam's documented no-flow default). The
   // framework-bound hook keeps occupancy live: flow plugins activate (and
   // HMR-reload) independently of this menu's renders.
-  const flowAvailable = useDirectoryFlow(occupied => occupied)
+  const directoryFlowAvailable = useDirectoryFlow(occupied => occupied)
+  // The composed directory flow selects a Windows directory. In a WSL
+  // environment the sidebar owns the Linux-directory picker; the picker here
+  // lists that environment's Workspaces and points to the sidebar for adding.
+  const flowAvailable = directoryFlowAvailable && !inWslEnvironment
   // An occupant that unloads mid-interaction leaves nobody to cancel: an
   // open flow over an empty hole withdraws so the menu actions come back.
   // flowOpen is a dependency because the flow can also OPEN over an already
@@ -124,7 +137,9 @@ export function WorkspacePickFlow({
   }, [flowOpen, flowAvailable])
   const addEntries: MenuEntry[] = flowAvailable
     ? [{ id: ADD_WORKSPACE, label: t('menu.addWorkspace'), icon: <IconPlusOutlineRegular size={16} />, disabled: flowBusy }]
-    : []
+    : inWslEnvironment
+      ? [{ id: '::wsl-add-hint', label: t('wsl.pickerHint'), disabled: true }]
+      : []
   // With workspaces listed, the add action pins below the scroll region
   // (divider + always visible); otherwise it IS the menu.
   const pinAdd = !addOnly && workspaces.length > 0
@@ -209,7 +224,7 @@ export function WorkspacePickFlow({
   // Only skip the menu when adding is the sole option. Wait for the first list result before treating
   // an empty workspace list as final, except on an add-only surface.
   const listSettled = addOnly || workspaceSnapshot.phase === 'ready'
-  const addIsTheOnlyEntry = !pinAdd && listSettled && addEntries.length === 1
+  const addIsTheOnlyEntry = !pinAdd && listSettled && addEntries.length === 1 && !inWslEnvironment
   // `flowBusy` gates this exactly as it disables the equivalent menu entry: a
   // pick still being adopted owns the surface until it settles.
   useEffect(() => {
@@ -290,11 +305,11 @@ export function WorkspacePickFlow({
  */
 type PickerSurfaceProps = Pick<
   WorkspacePickFlowProps,
-  't' | 'open' | 'anchorRef' | 'useWorkspaces' | 'createWorkspace' | 'useDirectoryFlow' | 'selectedId' | 'onPick' | 'onClose'
+  't' | 'open' | 'anchorRef' | 'useWorkspaces' | 'useWslEnvironment' | 'createWorkspace' | 'useDirectoryFlow' | 'selectedId' | 'onPick' | 'onClose'
 >
 
 function surfaceFlow(
-  { t, open, anchorRef, useWorkspaces, createWorkspace, useDirectoryFlow, selectedId, onPick, onClose }: PickerSurfaceProps,
+  { t, open, anchorRef, useWorkspaces, useWslEnvironment, createWorkspace, useDirectoryFlow, selectedId, onPick, onClose }: PickerSurfaceProps,
   renderDirectoryFlow: WorkspacePickFlowProps['renderDirectoryFlow'],
 ): ReactElement {
   return (
@@ -303,6 +318,7 @@ function surfaceFlow(
       open={open}
       anchorRef={anchorRef}
       useWorkspaces={useWorkspaces}
+      useWslEnvironment={useWslEnvironment}
       createWorkspace={createWorkspace}
       useDirectoryFlow={useDirectoryFlow}
       renderDirectoryFlow={renderDirectoryFlow}

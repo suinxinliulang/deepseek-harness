@@ -107,6 +107,10 @@ function mount(
       useSessionRetainInfo={() => undefined}
       usePanelInfo={usePanelInfo} useContextMenu={contextMenuHook()} useResource={useResource}
       useWorkspaces={hook(workspaceState(currentItems))}
+      useWslEnvironment={hook({
+        phase: 'ready' as const, activeId: 'local', preferredId: 'local',
+        environments: [{ id: 'local', kind: 'local' as const, label: 'Local' }],
+      })}
       {...allowAllAccess}
       {...responsiveHooks()} {...themeHooks()}
       onPick={onPick}
@@ -395,6 +399,10 @@ describe('WorkspacePicker', () => {
     render(
       <WorkspacePicker
         open useSessions={hook(sessions)} useWorkspaces={hook(workspaceState([workspace('alpha', 'Alpha')]))}
+        useWslEnvironment={hook({
+          phase: 'ready' as const, activeId: 'local', preferredId: 'local',
+          environments: [{ id: 'local', kind: 'local' as const, label: 'Local' }],
+        })}
         useSessionStatus={hook(noPendingInteraction)}
         useSessionRetainInfo={() => undefined}
         usePanelInfo={usePanelInfo} useContextMenu={contextMenuHook()} useResource={useResource}
@@ -415,6 +423,10 @@ describe('WorkspacePicker', () => {
     render(
       <WorkspacePicker
         open anchorRef={anchor()} useSessions={hook(sessions)} useWorkspaces={hook(state)}
+        useWslEnvironment={hook({
+          phase: 'ready' as const, activeId: 'local', preferredId: 'local',
+          environments: [{ id: 'local', kind: 'local' as const, label: 'Local' }],
+        })}
         useSessionStatus={hook(noPendingInteraction)}
         useSessionRetainInfo={() => undefined}
         usePanelInfo={usePanelInfo} useContextMenu={contextMenuHook()} useResource={useResource}

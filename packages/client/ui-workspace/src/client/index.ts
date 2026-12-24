@@ -52,6 +52,7 @@ import { RowActionToast } from './session-actions/RowActionToast.tsx'
 import { registerToasts } from './toast/register.ts'
 import { WorkspacePicker, WorkspacePickerFactory } from './WorkspacePicker.tsx'
 import { en, ja, es, fr, de, ru, pt, zh, type WorkspaceKey } from './locales.ts'
+import { initialWslEnvironment, wslSnapshotOf, type WslEnvironmentSnapshot } from './wsl-environment.ts'
 
 export type { StartSessionOptions, UiWorkspace } from './navigation.ts'
 export type {
@@ -138,7 +139,7 @@ const NS = 'workspace'
  * and reloads with it.
  */
 export const inject = ['contextMenus',
-  'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote:directoryPicker', 'layout', 'shortcuts', 'remoteAccess',
+  'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote:directoryPicker', 'remote:workspace', 'layout', 'shortcuts', 'remoteAccess',
   'uiSession', 'uiSession:sessionStatus',
 ]
 
@@ -152,6 +153,57 @@ export const inject = ['contextMenus',
 export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConfig>): void {
   const sessions = ctx.get('sessions') as ISessions
   const workspaces = ctx.get('workspaces') as IWorkspaces
+  // Workspace environment state. Local is always known immediately; the Host
+  // answer adds running WSL distributions and restores the remembered choice.
+  const wslEnvironment = createSnapshotStore<WslEnvironmentSnapshot>(initialWslEnvironment)
+  let wslRefreshPromise: Promise<void> | undefined
+  let wslStateEpoch = 0
+  const refreshWslEnvironment = async (): Promise<void> => {
+    if (wslRefreshPromise !== undefined) return wslRefreshPromise
+    wslRefreshPromise = (async () => {
+      const epoch = wslStateEpoch
+      try {
+        const result = await ctx.remote.workspace.wslEnvironmentState()
+        if (epoch !== wslStateEpoch) return
+        if (result.ok) {
+          wslEnvironment.set(wslSnapshotOf(result.value))
+        } else {
+          wslEnvironment.set({ ...wslEnvironment.getSnapshot(), phase: 'error', error: result.error.message })
+        }
+      } catch (error) {
+        if (epoch !== wslStateEpoch) return
+        wslEnvironment.set({
+          ...wslEnvironment.getSnapshot(),
+          phase: 'error',
+          error: error instanceof Error ? error.message : String(error),
+        })
+      } finally {
+        wslRefreshPromise = undefined
+      }
+    })()
+    return wslRefreshPromise
+  }
+  const selectWslEnvironment = async (id: string): Promise<void> => {
+    wslStateEpoch += 1
+    const result = await ctx.remote.workspace.setWslEnvironment({ id })
+    if (!result.ok) throw new Error(result.error.message)
+    wslEnvironment.set(wslSnapshotOf(result.value))
+  }
+  const listWslDirectories: WorkspaceBrowserInjected['listWslDirectories'] = async (request) => {
+    const result = await ctx.remote.workspace.listWslDirectories(request)
+    if (!result.ok) throw new Error(result.error.message)
+    return result.value
+  }
+  const createWslWorkspace: WorkspaceBrowserInjected['createWslWorkspace'] = async (request) => {
+    const result = await ctx.remote.workspace.createWslWorkspace(request)
+    if (!result.ok) throw new Error(result.error.message)
+    return result.value.workspace
+  }
+  ctx.effect(() => {
+    void refreshWslEnvironment()
+    const timer = setInterval(() => { void refreshWslEnvironment() }, 5_000)
+    return () => { clearInterval(timer) }
+  }, 'ui-workspace.wsl-environment')
   // One viewing-store instance, created here as ui-layout does for its layout
   // store: the browser declares the handle, and the UiWorkspace service writes
   // view order through the same instance the renderer hands the browser.
@@ -419,16 +471,21 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     },
     unarchiveSession: async (sessionId) => { await uiWorkspace.unarchiveSession(sessionId) },
     createWorkspace: input => workspaces.create(input),
+    selectWslEnvironment,
+    refreshWslEnvironment,
+    listWslDirectories,
+    createWslWorkspace,
     requestSearch: shortcutControls.search,
     requestAddWorkspace: shortcutControls.add,
     closeAddWorkspace: shortcutControls.closeAdd,
     setDirectoryBusy: shortcutControls.directoryBusy,
     hooks: { workspaceActionRequest, contextMenuOpener: ctx.contextMenus.opener, directoryFlow: browserFlowSource, hostInfo,
-      headerActionCount, workspaceShortcuts: shortcutControls.state, shortcuts: ctx.shortcuts.catalog },
+      headerActionCount, wslEnvironment,
+      workspaceShortcuts: shortcutControls.state, shortcuts: ctx.shortcuts.catalog },
   })
   const pickerInjected = (directoryFlow: HostObservable<boolean>) => (): WorkspacePickerInjected => ({
     createWorkspace: input => workspaces.create(input),
-    hooks: { directoryFlow },
+    hooks: { directoryFlow, wslEnvironment },
   })
   // Each registration declares its owned children in the same call; slot
   // injection follows both the owner and declaration HMR lifetimes.

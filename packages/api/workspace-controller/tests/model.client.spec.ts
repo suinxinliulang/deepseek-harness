@@ -98,6 +98,22 @@ function deferred<T>(): Deferred<T> {
 
 class FakeWorkspaceRemote implements WorkspaceRemote {
   readonly initializeDefault = vi.fn<WorkspaceRemote['initializeDefault']>(async () => remoteOk({ workspace: workspace('default') }))
+  readonly wslEnvironmentState = vi.fn<WorkspaceRemote['wslEnvironmentState']>(async () => remoteOk({
+    activeId: 'local',
+    preferredId: 'local',
+    environments: [{ id: 'local', kind: 'local' as const, label: 'Local' }],
+  }))
+  readonly setWslEnvironment = vi.fn<WorkspaceRemote['setWslEnvironment']>(async () => remoteOk({
+    activeId: 'local',
+    preferredId: 'local',
+    environments: [{ id: 'local', kind: 'local' as const, label: 'Local' }],
+  }))
+  readonly listWslDirectories = vi.fn<WorkspaceRemote['listWslDirectories']>(async () => remoteOk({
+    distro: 'Ubuntu', path: '/home/fan', home: '/home/fan', directories: [],
+  }))
+  readonly createWslWorkspace = vi.fn<WorkspaceRemote['createWslWorkspace']>(async () => remoteOk({
+    workspace: workspace('wsl'), created: true,
+  }))
   readonly calls: Array<{ readonly method: string; readonly request: unknown }> = []
   onCreate: (request: WorkspaceCreateRequest) => Promise<RemoteResult<WorkspaceCreateValue>> = request =>
     Promise.resolve(remoteOk({ workspace: workspace(request.path.split('/').pop() ?? 'workspace'), created: true }))
