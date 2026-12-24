@@ -1,0 +1,18 @@
+# Exec-host-wsl: register one WSL execution host for every running WSL
+# distribution. The registry is the shipped execution-host service; the
+# remaining rows are its shipped routing and this provider. The session-level
+# host picker is intentionally not composed: the workspace environment picker
+# now owns the Local/WSL choice.
+# Long connect timeout: the first use may download the pinned Node.js and
+# ripgrep builds inside WSL before the daemon can answer.
+- insert:
+    - id: wsl-host-registry
+      name: '@deepseek-ai/dsh-exec-host'
+      config:
+        connectTimeoutMs: 300000
+    - id: wsl-host-provider
+      name: '@deepseek-ai/dsh-exec-host-wsl'
+      config:
+        discoverRunning: true
+    - id: wsl-host-tools
+      name: '@deepseek-ai/dsh-tool-exec-host'

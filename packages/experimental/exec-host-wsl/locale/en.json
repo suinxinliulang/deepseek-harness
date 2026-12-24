@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WSL execution host",
+    "description": "Run a Session's file and shell tools inside a local WSL Linux distribution. In a new Session, open the host option at the right of the composer, choose WSL Ubuntu, then pick a WSL directory in DSH's shared directory dialog (its title says workspace directory; it only chooses where WSL tools run and does not replace the Windows workspace). The Windows workspace, file tree, terminals and diffs stay on Windows. The first connection prepares a managed Node.js, ripgrep and execution daemon inside WSL and may show loading for a while. The host and directory are fixed for that Session; start another New Session and choose Local machine to work on Windows. A bash tool is added to Windows Sessions and runs only after WSL Ubuntu is selected (use pwsh locally). Linux permissions and DSH host sandboxing apply in WSL."
+  }
+}

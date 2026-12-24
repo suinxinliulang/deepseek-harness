@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WSL 执行主机",
+    "description": "让一个会话的文件与 Shell 工具在本机 WSL Linux 发行版中运行。新建会话时打开输入框右侧的主机选项，选择 WSL Ubuntu，再在 DSH 通用的「选择工作区目录」对话框里选一个 WSL 目录——它只设置本会话的 WSL 工具运行目录，不会替换 Windows 工作区；Windows 侧的工作区、文件树、终端和差异仍显示本地项目。首次连接会在 WSL 内准备受管的 Node.js、ripgrep 和执行守护进程，可能显示加载一段时间。主机和目录在该会话中固定；要切回 Windows，请新建会话并选择本机。Windows 会话还会多出一个 bash 工具，它只在选定 WSL Ubuntu 后执行；本地请继续使用 pwsh。WSL 内适用 Linux 权限和 DSH 主机沙箱。"
+  }
+}
