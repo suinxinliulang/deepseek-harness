@@ -22,7 +22,7 @@ import { gunzipSync } from 'node:zlib'
 export const name = 'exec-host-wsl'
 
 /** The registry, tools and subprocess provider are all shipped with DSH. */
-export const inject = ['execHosts', 'subprocess', 'tools']
+export const inject = ['execHosts', 'subprocess']
 
 const DAEMON_BANNER = '// dsh-exec-host-daemon '
 const CACHE_DIR = '.cache/dsh/exec-host-wsl'
@@ -1153,6 +1153,11 @@ function createWslBashTool(ctx) {
  */
 function installWslBashTool(ctx) {
   if (process.platform === 'win32') {
+    // In the 0.4 preset composition `tools` is owned by each Agent preset,
+    // not by the Host root. The shipped tool-bash then provides the WSL bash
+    // definition; the legacy direct registration is only for the root-tools
+    // composition.
+    if (ctx.get('tools') === undefined) return
     let settled = false
     let warnedInspect = false
     const considerBashTool = () => {
@@ -1199,14 +1204,33 @@ function installWslWorkspaceHook(ctx) {
     if (service === undefined) return
     const selection = service.selectionOf(agent.session)
     if (selection !== undefined) {
-      if (selection.host !== 'wsl') return
-      const candidates = ctx.execHosts.list().filter(entry => String(entry.handle).startsWith('wsl:'))
-      if (candidates.length !== 1) {
-        ctx.logger?.warn?.('exec-host-wsl: cannot migrate legacy host "wsl" for session %s (%s running WSL hosts)', agent.session.id, String(candidates.length))
-        return
+      let handle = selection.host
+      if (handle === 'wsl') {
+        const candidates = ctx.execHosts.list().filter(entry => String(entry.handle).startsWith('wsl:'))
+        if (candidates.length !== 1) {
+          ctx.logger?.warn?.('exec-host-wsl: cannot migrate legacy host "wsl" for session %s (%s running WSL hosts)', agent.session.id, String(candidates.length))
+          return
+        }
+        handle = String(candidates[0].handle)
+      }
+      if (!handle.startsWith('wsl:')) return
+      // Legacy session-level WSL sessions recorded a Windows workspace path plus a Linux execution cwd.
+      // Move their working directory to the matching UNC bridge first so the sidebar file tree and
+      // terminal follow the WSL environment too; `service.set` then records the host with that cwd.
+      try {
+        const workingDirectory = agent.ctx.get('workingDirectory') ?? ctx.get('workingDirectory')
+        const distro = decodeURIComponent(handle.slice('wsl:'.length))
+        const linuxPath = typeof selection.cwd === 'string' ? selection.cwd : ''
+        if (workingDirectory !== undefined && linuxPath.startsWith('/')) {
+          const unc = `\\\\wsl.localhost\\${distro}\\${linuxPath.replace(/^\/+/, '').replaceAll('/', '\\')}`
+          const before = workingDirectory.get(agent.session)
+          if (before !== unc) await workingDirectory.set(agent, unc)
+        }
+      } catch (error) {
+        ctx.logger?.warn?.('exec-host-wsl: cannot migrate legacy WSL working directory for session %s: %s', agent.session.id, messageOf(error))
       }
       try {
-        await service.set(agent.session, { host: String(candidates[0].handle), cwd: selection.cwd })
+        await service.set(agent.session, { host: handle, cwd: selection.cwd })
       } catch (error) {
         ctx.logger?.warn?.('exec-host-wsl: cannot migrate legacy WSL host for session %s: %s', agent.session.id, messageOf(error))
       }

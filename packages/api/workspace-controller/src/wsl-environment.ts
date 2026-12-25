@@ -199,10 +199,14 @@ async function scanLegacyWslSessions(): Promise<LegacyWslRecord[]> {
             data?: { host?: { id?: unknown; cwd?: unknown } }
           }
           if (candidate.type !== 'workspace-root/change') continue
-          if (candidate.data?.host?.id !== 'wsl') continue
-          if (typeof candidate.data.host.cwd === 'string' && candidate.data.host.cwd.startsWith('/')) {
-            linuxPath = candidate.data.host.cwd
-          }
+          const hostId = candidate.data?.host?.id
+          // Include sessions already migrated from the old `wsl` handle to the
+          // current `wsl:<distro>` handle. Their session log keeps the original
+          // Windows workspace cwd at the header; the sidebar still needs to
+          // attach them to the WSL environment/workspace after a reload.
+          if (typeof hostId !== 'string' || (hostId !== 'wsl' && !hostId.startsWith('wsl:'))) continue
+          const hostCwd = candidate.data?.host?.cwd
+          if (typeof hostCwd === 'string' && hostCwd.startsWith('/')) linuxPath = hostCwd
         }
         if (linuxPath !== undefined) records.push({ sessionId: sessionDirectory.name, linuxPath })
       } catch {
