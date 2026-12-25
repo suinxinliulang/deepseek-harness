@@ -30,6 +30,7 @@ import { CREATED_RECORD, ENTERED_RECORD, worktreeProjection } from './projection
 import type { WorktreeProjectionState } from './projection.ts'
 import { checkoutIdentity, registration, removeCheckout } from './removal.ts'
 import type { GitScan } from './removal.ts'
+import { isWslHostForDirectory, parseWslWorkspacePath, prepareWslDirectory } from './wsl.ts'
 import {
   changesSessionWorktree, messageOf, occupiedWorktree, REQUEST_RECORD, sessionWorktreeProjection, WorktreeCreations,
 } from './session-worktree.ts'
@@ -711,6 +712,7 @@ export class WorktreeService extends Service {
         return
       }
     }
+    if (isWslHostForDirectory(String(host.id), directory)) return
     const worktree = this.recordedWorktree(agent.session, directory)
     if (worktree === undefined) return
     throw new WorktreeError(
@@ -874,6 +876,7 @@ export class WorktreeService extends Service {
   private assertLocalMachine(agent: Agent): void {
     const host = this.ctx.workingDirectory.host(agent.session)
     if (host === undefined) return
+    if (isWslHostForDirectory(String(host.id), this.ctx.workingDirectory.get(agent.session))) return
     throw new WorktreeError(
       `A worktree is a directory on the local machine, and this session's tool calls run on host ${JSON.stringify(host.id)}. Create or enter a worktree while its tool calls run on the local machine.`,
       'WORKTREE_HOST_UNSUPPORTED',
@@ -915,6 +918,12 @@ export class WorktreeService extends Service {
     path: string,
     signal: AbortSignal,
   ): Promise<void> {
+    if (parseWslWorkspacePath(repositoryRoot) !== undefined) {
+      signal.throwIfAborted()
+      await prepareWslDirectory(poolPath, path)
+      signal.throwIfAborted()
+      return
+    }
     await runCommand(this.ctx, this.config, policy, repositoryRoot,
       [this.config.nodeCommand, '--input-type=module', '-e', PREPARE_DIRECTORY, poolPath, path], signal)
   }

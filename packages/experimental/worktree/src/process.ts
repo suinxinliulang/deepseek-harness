@@ -8,6 +8,9 @@ import type {
 } from '@deepseek-ai/dsh-subprocess'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { WorktreeError } from './error.ts'
+import {
+  parseWslWorkspacePath, windowsPathToWsl, wslEnvironmentValue, wslOutputField, wslStdout, type WslWorkspacePath,
+} from './wsl.ts'
 
 /** Resolved process resource limits owned by the worktree service. */
 export interface ProcessConfig {
@@ -62,7 +65,8 @@ export async function runCommand(
       const exitCode = allowedExitCode(outcome, captured.stderr, allowedExitCodes)
       const stdout = captured.stdout.readFrom(0)
       if (stdout.lossy) throw new WorktreeError('worktree command output exceeds maxOutputBytes', 'WORKTREE_OUTPUT_TOO_LARGE')
-      return { stdout: stdout.text, exitCode }
+      const target = parseWslWorkspacePath(cwd)
+      return { stdout: target === undefined ? stdout.text : wslStdout(stdout.text, target.distro), exitCode }
     } finally {
       child.terminate()
       await child.waitForExit()
@@ -104,12 +108,13 @@ export async function scanCommand(
       // The spawn spec above pipes stdout and collects stderr.
       const stdout = child.stdout as Readable
       stdout.setEncoding('utf8')
+      const target = parseWslWorkspacePath(cwd)
       let pending = ''
       let stopped = false
       for await (const chunk of stdout as AsyncIterable<string>) {
         const fields = (pending + chunk).split('\0')
         pending = fields.splice(-1).join('')
-        if (!fields.every(field => onField(field))) {
+        if (!fields.every(field => onField(target === undefined ? field : wslOutputField(field, target.distro)))) {
           stopped = true
           break
         }
@@ -144,6 +149,8 @@ async function spawnCommand(
   stdout: 'pipe' | SubprocessCollect,
 ): Promise<SubprocessHandle> {
   signal.throwIfAborted()
+  const wsl = parseWslWorkspacePath(cwd)
+  if (wsl !== undefined) return spawnWslCommand(ctx, config, argv, wsl, signal, env, stdout)
   const program = await ctx.subprocess.resolveExecutable(argv[0], undefined, signal)
   const command = [program, ...argv.slice(1)]
   const wrapped = policy.mode === 'danger-full-access'
@@ -154,6 +161,40 @@ async function spawnCommand(
     argv: wrapped,
     cwd,
     env: { ...GIT_ENV, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_NO_LAZY_FETCH: '1', ...env },
+    signal,
+    graceMs: config.graceMs,
+    stdio: { stdin: 'ignore', stdout, stderr: { maxBytes: config.maxOutputBytes } },
+  })
+}
+
+/**
+ * Run one command inside the WSL distribution named by the UNC working directory.
+ * The local sandbox provider does not cross this boundary, so the command runs as
+ * the distribution user's process. Environment values travel through `env` argv
+ * because WSL does not forward arbitrary Windows environment variables.
+ */
+async function spawnWslCommand(
+  ctx: Context,
+  config: ProcessConfig,
+  argv: readonly [string, ...string[]],
+  target: WslWorkspacePath,
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv,
+  stdout: 'pipe' | SubprocessCollect,
+): Promise<SubprocessHandle> {
+  const wslExecutable = await ctx.subprocess.resolveExecutable('wsl.exe', undefined, signal)
+  const merged: NodeJS.ProcessEnv = {
+    ...GIT_ENV, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_NO_LAZY_FETCH: '1', ...env,
+  }
+  const envArgs: string[] = []
+  for (const [key, value] of Object.entries(merged)) {
+    if (value !== undefined) envArgs.push(`${key}=${wslEnvironmentValue(key, value)}`)
+  }
+  signal.throwIfAborted()
+  return ctx.subprocess.spawn({
+    argv: [wslExecutable, '-d', target.distro, '--cd', target.linuxPath, '--exec',
+      '/usr/bin/env', '-u', 'GIT_CONFIG', ...envArgs, ...argv.map(argument => windowsPathToWsl(argument))],
+    cwd: process.cwd(),
     signal,
     graceMs: config.graceMs,
     stdio: { stdin: 'ignore', stdout, stderr: { maxBytes: config.maxOutputBytes } },
