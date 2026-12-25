@@ -12,7 +12,7 @@ import { AgentTerminalHandle, type AgentTerminal, type AgentTerminalRequest } fr
 import { discoverShells, findShell, resolveShell } from './shells.ts'
 import { BrowserTerminal } from './terminal.ts'
 import { TerminalRetention } from './retention.ts'
-import { parseWslWorkspacePath, resolveWslShell } from './wsl.ts'
+import { parseWslWorkspacePath, resolveWslShell, wslBwrapArgs, type WslTerminalTarget } from './wsl.ts'
 import type {
   TerminalShell, TerminalInput, TerminalCreateRequest, TerminalEnvironment, TerminalFrame, TerminalHandBackOutcome,
   TerminalRetentionFrame, TerminalScreenPage, TerminalScreenRequest, WebTerminalId, WebTerminalInfo,
@@ -472,8 +472,11 @@ export class TerminalController extends TypertRemoteService {
 
   private async agentLaunch(agent: Agent, id: WebTerminalId, request: AgentTerminalRequest, signal: AbortSignal): Promise<TerminalLaunch> {
     const { subprocess, workingDirectory } = this.execution(agent)
-    if (parseWslWorkspacePath(workingDirectory.get(agent.session)) !== undefined) {
-      throw new Error('Agent terminals are not supported in WSL workspaces yet; open a WSL terminal from the sidebar instead')
+    const current = parseWslWorkspacePath(workingDirectory.get(agent.session))
+    if (current !== undefined) {
+      const requested = request.cwd === undefined ? undefined : parseWslWorkspacePath(request.cwd)
+      const linuxPath = requested?.linuxPath ?? (request.cwd?.startsWith('/') === true ? request.cwd : current.linuxPath)
+      return this.wslAgentLaunch(agent, id, { distro: current.distro, linuxPath }, request, signal)
     }
     const cwd = request.cwd ?? await workingDirectory.ensure(agent, signal)
     const shell = await this.agentShell(agent, request.preferredShells, signal)
@@ -492,6 +495,34 @@ export class TerminalController extends TypertRemoteService {
         origin: 'agent', control: 'agent', sandboxMode: request.policy.mode,
       },
       ...keepsHistory ? { release: () => this.removeHistory(subprocess, historyFile) } : {},
+    }
+  }
+
+  private async wslAgentLaunch(
+    agent: Agent, id: WebTerminalId, target: WslTerminalTarget, request: AgentTerminalRequest, signal: AbortSignal,
+  ): Promise<TerminalLaunch> {
+    const subprocess = this.execution(agent).subprocess
+    const wslShell = await resolveWslShell(subprocess, target, signal)
+    const confined = request.policy.mode !== 'danger-full-access'
+    const historyFile = `/tmp/dsh-agent-history-${id}`
+    const history = confined ? { HISTFILE: request.policy.mode === 'workspace-write' ? historyFile : '' } : {}
+    const environment: Record<string, string> = {
+      ...request.env, DSH_SESSION_ID: agent.id, ...history, TERM: 'xterm-256color',
+    }
+    const envArgs = Object.entries(environment).map(([key, value]) => `${key}=${value}`)
+    const bwrap = wslBwrapArgs(request.policy)
+    const shell: TerminalShell = { path: '/bin/bash', name: `WSL · ${target.distro}`, args: ['-i'] }
+    return {
+      argv: [
+        wslShell.path, '-d', target.distro, '--cd', target.linuxPath, '--exec',
+        '/usr/bin/env', ...envArgs, ...(bwrap === undefined ? [] : [...bwrap, '--']), shell.path, ...shell.args,
+      ],
+      env: {},
+      spawnCwd: process.cwd(),
+      info: {
+        id, shell, title: request.title, cwd: target.linuxPath, cols: request.cols, rows: request.rows,
+        state: 'running', exitCode: null, origin: 'agent', control: 'agent', sandboxMode: request.policy.mode,
+      },
     }
   }
 
