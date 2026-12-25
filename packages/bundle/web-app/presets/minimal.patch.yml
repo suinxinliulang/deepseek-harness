@@ -57,6 +57,23 @@
                     * To inspect a particular line range of a file, e.g. lines 10-25, try 'sed -n 10,25p /path/to/the/file'.
                     * Please avoid commands that may produce a very large amount of output.
                     * Please run long lived commands in the background, e.g. 'sleep 10 &' or start a server in the background.
+              - id: terminal-bash-wsl
+                name: '@deepseek-ai/dsh-terminal-bash'
+                disabled: !!js process.platform !== 'win32'
+                config:
+                  backendType: wsl-shell
+                  timeoutMs: 300000
+              - id: persistent-bash-wsl
+                name: '@deepseek-ai/dsh-tool-bash-persistent'
+                disabled: !!js process.platform !== 'win32'
+                config:
+                  backendType: wsl-shell
+                  timeoutMs: 300000
+                  description: |-
+                    Run commands in a persistent bash shell in the WSL Workspace
+                    * State, including the current directory and exported environment variables, persists across calls for this agent.
+                    * WSL workspaces use the distribution's bash under its file policy; use pwsh for Local Windows.
+                    * Avoid commands that may produce a very large amount of output.
               - id: terminal-pwsh
                 name: '@deepseek-ai/dsh-terminal-bash'
                 disabled: !!js process.platform !== 'win32'
@@ -76,9 +93,3 @@
                     * Use native Windows paths (C:\...) and $env:NAME variables; this is PowerShell, not bash.
                     * Please avoid commands that may produce a very large amount of output.
                     * Please run long lived commands in the background, e.g. 'Start-Job' or start a server with Start-Process.
-          - id: tool-bash
-            name: '@deepseek-ai/dsh-tool-bash'
-            disabled: !!js process.platform !== 'win32'
-          - id: tool-jobs
-            name: '@deepseek-ai/dsh-tool-jobs'
-            disabled: !!js process.platform !== 'win32'

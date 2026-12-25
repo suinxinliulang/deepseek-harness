@@ -18,6 +18,7 @@ import { ENCODING_PREAMBLE } from '@deepseek-ai/dsh-pwsh-local'
 import { type Config, type ResolvedConfig, resolveConfig, type ShellDialect, validateConfig } from './config.ts'
 import { LocalPtySession } from './session.ts'
 import { CONTROLLED_PROMPT } from './sanitize.ts'
+import { parseWslWorkspacePath, wslBwrapArgs } from './wsl.ts'
 
 export { Config } from './config.ts'
 export type { Config as TerminalLocalConfig } from './config.ts'
@@ -205,13 +206,34 @@ export class BashTerminalBackend implements TerminalBackend {
     spec.signal?.throwIfAborted()
     ensureSandboxModeFence(this.ctx, spec.owner)
     const policy = this.ctx.sandboxPolicy.resolve({ session: spec.owner.session })
-    const argv = await spawnArgv(this.ctx, this.config, policy, spec.signal)
+    const cwd = spec.cwd ?? await this.ctx.workingDirectory.ensure(spec.owner, spec.signal)
+    const wsl = parseWslWorkspacePath(cwd)
+    let argv: readonly string[]
+    let terminalCwd = cwd
+    let terminalEnv: Record<string, string>
+    if (wsl !== undefined) {
+      if (this.config.shellDialect !== 'bash') throw new Error('WSL persistent terminals require the bash dialect')
+      const wslExecutable = await this.ctx.subprocess.resolveExecutable('wsl.exe', undefined, spec.signal)
+      const environment = childEnvironment(spec, 'bash')
+      const envArgs = Object.entries(environment).map(([key, value]) => `${key}=${value}`)
+      const bwrap = wslBwrapArgs(policy)
+      argv = [
+        wslExecutable, '-d', wsl.distro, '--cd', wsl.linuxPath, '--exec', '/usr/bin/env', ...envArgs,
+        ...(bwrap === undefined ? [] : [...bwrap, '--']), this.config.shellPath, ...this.config.shellArgs,
+      ]
+      terminalCwd = process.cwd()
+      terminalEnv = {}
+    } else {
+      if (this.type === 'wsl-shell') throw new Error('persistent WSL bash requires a WSL workspace')
+      argv = await spawnArgv(this.ctx, this.config, policy, spec.signal)
+      terminalEnv = childEnvironment(spec, this.config.shellDialect)
+    }
     spec.signal?.throwIfAborted()
     if (argv[0] === undefined) throw new SubprocessError('terminal-bash: sandbox returned empty argv', 'SUBPROCESS_INVALID_ARGV')
     const terminal = await this.spawnTerminal({
       argv,
-      cwd: spec.cwd ?? await this.ctx.workingDirectory.ensure(spec.owner, spec.signal),
-      env: childEnvironment(spec, this.config.shellDialect),
+      cwd: terminalCwd,
+      env: terminalEnv,
       rows: this.config.rows,
       cols: this.config.cols,
       terminalType: 'dumb',

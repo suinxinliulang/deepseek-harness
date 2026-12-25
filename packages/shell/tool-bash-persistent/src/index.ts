@@ -416,6 +416,7 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
 
   ctx.tools.register(defineTool({
     name: 'bash',
+    host: 'bound',
     description: config.description,
     parameters: {
       command: {
