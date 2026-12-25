@@ -575,6 +575,11 @@ export function apply(ctx: Context, config: Config = {}): void {
       },
       host: 'bound',
       async execute(args: BashToolArgs, exec) {
+        if (exec.host === undefined && process.platform === 'win32') {
+          throw new ToolContextUnavailableError(
+            'bash is unavailable in Local Windows workspaces; select a WSL workspace, or use pwsh in a Local workspace',
+          )
+        }
         if (exec.host !== undefined) return executeOnExecHost(args, exec, exec.host, jobs)
         // Description is display metadata; workdir defaults to the caller's session.
         const standingPolicy = resolveSandboxPolicy(exec)
