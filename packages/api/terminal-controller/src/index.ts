@@ -12,6 +12,7 @@ import { AgentTerminalHandle, type AgentTerminal, type AgentTerminalRequest } fr
 import { discoverShells, findShell, resolveShell } from './shells.ts'
 import { BrowserTerminal } from './terminal.ts'
 import { TerminalRetention } from './retention.ts'
+import { parseWslWorkspacePath, resolveWslShell } from './wsl.ts'
 import type {
   TerminalShell, TerminalInput, TerminalCreateRequest, TerminalEnvironment, TerminalFrame, TerminalHandBackOutcome,
   TerminalRetentionFrame, TerminalScreenPage, TerminalScreenRequest, WebTerminalId, WebTerminalInfo,
@@ -87,6 +88,8 @@ interface OwnedSession {
 /** Process launch and the metadata published once the process is committed. */
 interface TerminalLaunch {
   readonly argv: readonly string[]
+  /** Local Windows cwd for a wsl.exe front end; info.cwd stays the Linux path shown by the terminal. */
+  readonly spawnCwd?: string
   readonly env: Record<string, string>
   readonly info: WebTerminalInfo
   /** Removes files the launch created once the process has ended; it must not throw. */
@@ -153,7 +156,8 @@ export class TerminalController extends TypertRemoteService {
   environment(agent: Agent, signal: AbortSignal): TerminalEnvironment {
     signal.throwIfAborted()
     const { workingDirectory } = this.execution(agent)
-    return { cwd: workingDirectory.get(agent.session),
+    const cwd = workingDirectory.get(agent.session)
+    return { cwd: parseWslWorkspacePath(cwd)?.linuxPath ?? cwd,
       maxInputBytes: this.config.maxInputBytes, maxBufferedBytes: this.config.maxBufferedBytes, maxCols: this.config.maxCols,
       maxRows: this.config.maxRows, scrollback: this.config.scrollback }
   }
@@ -167,7 +171,10 @@ export class TerminalController extends TypertRemoteService {
   @Remote
   shells(agent: Agent, signal: AbortSignal): Promise<TerminalShell[]> {
     signal.throwIfAborted()
-    return discoverShells(this.execution(agent).subprocess, this.config.shell, this.config.shellCandidates, signal)
+    const { subprocess, workingDirectory } = this.execution(agent)
+    const target = parseWslWorkspacePath(workingDirectory.get(agent.session))
+    if (target !== undefined) return resolveWslShell(subprocess, target, signal).then(shell => [shell])
+    return discoverShells(subprocess, this.config.shell, this.config.shellCandidates, signal)
   }
 
   /**
@@ -451,18 +458,23 @@ export class TerminalController extends TypertRemoteService {
   private async userLaunch(agent: Agent, request: TerminalCreateRequest, signal: AbortSignal): Promise<TerminalLaunch> {
     const { subprocess, workingDirectory } = this.execution(agent)
     const cwd = await workingDirectory.ensure(agent, signal)
+    const wsl = parseWslWorkspacePath(cwd)
     const shell = request.shellPath === undefined
-      ? await resolveShell(subprocess, this.config.shell, signal)
+      ? wsl === undefined ? await resolveShell(subprocess, this.config.shell, signal) : await resolveWslShell(subprocess, wsl, signal)
       : (await this.shells(agent, signal)).find(candidate => candidate.path === request.shellPath)
     if (shell === undefined) throw new Error('Selected shell is not available in this execution environment')
     return {
       argv: [shell.path, ...shell.args], env: { DSH_SESSION_ID: agent.id },
-      info: { id: request.id, shell, title: shell.name, cwd, cols: request.cols, rows: request.rows, state: 'running', exitCode: null, origin: 'user', control: 'user' },
+      ...wsl === undefined ? {} : { spawnCwd: process.cwd() },
+      info: { id: request.id, shell, title: shell.name, cwd: wsl?.linuxPath ?? cwd, cols: request.cols, rows: request.rows, state: 'running', exitCode: null, origin: 'user', control: 'user' },
     }
   }
 
   private async agentLaunch(agent: Agent, id: WebTerminalId, request: AgentTerminalRequest, signal: AbortSignal): Promise<TerminalLaunch> {
     const { subprocess, workingDirectory } = this.execution(agent)
+    if (parseWslWorkspacePath(workingDirectory.get(agent.session)) !== undefined) {
+      throw new Error('Agent terminals are not supported in WSL workspaces yet; open a WSL terminal from the sidebar instead')
+    }
     const cwd = request.cwd ?? await workingDirectory.ensure(agent, signal)
     const shell = await this.agentShell(agent, request.preferredShells, signal)
     const argv = await this.confine(agent, [shell.path, ...shell.args], request.policy, signal)
@@ -552,9 +564,9 @@ export class TerminalController extends TypertRemoteService {
   private async spawn(
     agent: Agent, owner: OwnedSession, id: WebTerminalId, prepare: (signal: AbortSignal) => Promise<TerminalLaunch>, signal: AbortSignal,
   ): Promise<BrowserTerminal> {
-    const { info, argv, env, release } = await prepare(signal)
+    const { info, argv, env, release, spawnCwd } = await prepare(signal)
     const handle = await this.execution(agent).subprocess.spawnTerminal({
-      argv, cwd: info.cwd, cols: info.cols, rows: info.rows,
+      argv, cwd: spawnCwd ?? info.cwd, cols: info.cols, rows: info.rows,
       terminalType: 'xterm-256color', env,
       shellActivity: true,
       graceMs: this.config.disposeGraceMs, signal,

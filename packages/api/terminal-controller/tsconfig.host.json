@@ -12,6 +12,7 @@
     "src/retention.ts",
     "src/stream.ts",
     "src/shells.ts",
+    "src/wsl.ts",
     "src/agent.ts",
     "src/screen.ts"
   ],
