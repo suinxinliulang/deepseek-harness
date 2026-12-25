@@ -160,6 +160,7 @@ export function apply(ctx: Context, config: Config): void {
   }
   ctx.provide('workspaceChanges', service)
   let runner: Promise<GitRunner | null> | undefined
+  let wslRunner: Promise<GitRunner | null> | undefined
   const gitRunner = (): Promise<GitRunner | null> => {
     runner ??= resolveGit(ctx, lifetime.signal).then((executable) => {
       if (executable === null) {
@@ -170,12 +171,18 @@ export function apply(ctx: Context, config: Config): void {
     })
     return runner
   }
+  const wslGitRunner = (): Promise<GitRunner | null> => {
+    wslRunner ??= ctx.subprocess.resolveExecutable('wsl.exe', undefined, lifetime.signal).then((wslExecutable) => {
+      return new GitRunner(ctx.subprocess, 'git', { timeoutMs: config.timeoutMs, outputMaxBytes: config.outputMaxBytes }, wslExecutable)
+    }, () => null)
+    return wslRunner
+  }
   const recorderFor = (session: Session, original: string): TurnRecorder => {
     let recorder = recorders.get(session)
     if (recorder === undefined) {
       // The Session's directory now; `workspace-root/change` events report later moves.
       recorder = new TurnRecorder(session, ctx.get('workingDirectory')?.get(session) ?? original, {
-        git: gitRunner(), tempRoot: tmpdir(), maxFiles: config.maxFiles,
+        git: gitRunner(), wslGit: wslGitRunner, tempRoot: tmpdir(), maxFiles: config.maxFiles,
         maxFileBytes: config.maxFileBytes, diffTimeoutMs: config.diffTimeoutMs,
         warn: (message) => { ctx.logger.warn(message) },
       })

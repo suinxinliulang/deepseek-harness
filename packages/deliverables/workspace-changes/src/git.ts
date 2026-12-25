@@ -4,11 +4,14 @@ import { join, relative, resolve } from 'node:path'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { parseNumstat, type NumstatEntry } from './numstat.ts'
 import { canonicalPath, isInside, toPosix } from './paths.ts'
+import { parseWslWorkspacePath, windowsPathToWsl, wslPathToUnc, type WslWorkspacePath } from './wsl.ts'
 
 /** Milliseconds a git child gets to exit after termination starts; a fixed lifecycle constant. */
 const TERMINATE_GRACE_MS = 2_000
 /** Retained stderr tail for diagnostics. */
 const STDERR_TAIL_BYTES = 16 * 1024
+/** Environment values that hold absolute paths and must be translated for a WSL git process. */
+const WSL_PATH_ENV = new Set(['GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_INDEX_FILE'])
 
 /** Settled git command facts; a nonzero exit is a result, not an exception. */
 export interface GitRunResult {
@@ -43,6 +46,7 @@ export class GitRunner {
     private readonly subprocess: SubprocessRuntime,
     private readonly executable: string,
     private readonly limits: GitLimits,
+    private readonly wslExecutable?: string,
   ) {}
 
   /**
@@ -53,6 +57,11 @@ export class GitRunner {
    * @throws when the command times out, is aborted, or cannot spawn.
    */
   async run(args: readonly string[], options: GitRunOptions): Promise<GitRunResult> {
+    const target = parseWslWorkspacePath(options.cwd)
+    if (target !== undefined) {
+      if (this.wslExecutable === undefined) throw new Error('workspace-changes: WSL git runner is unavailable')
+      return this.runWsl(target, args, options)
+    }
     const timeout = AbortSignal.timeout(this.limits.timeoutMs)
     const signal = AbortSignal.any([options.signal, timeout])
     const handle = this.subprocess.spawn({
@@ -70,6 +79,43 @@ export class GitRunner {
         GIT_CONFIG: undefined, GIT_CONFIG_COUNT: '0', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
         LC_ALL: 'C', ...options.env,
       },
+    })
+    const outcome = await handle.done
+    if (signal.aborted) {
+      throw new Error(`git ${args.join(' ')} ${timeout.aborted ? `timed out after ${this.limits.timeoutMs}ms` : 'was aborted'}`)
+    }
+    /* v8 ignore start -- collect-mode stdio always yields both readers. */
+    const stdout = handle.collected.stdout?.readFrom(0) ?? { text: '', lossy: false }
+    const stderr = handle.collected.stderr?.readFrom(0).text ?? ''
+    /* v8 ignore stop */
+    return { exitCode: outcome.exitCode, stdout: stdout.text, stderr, truncated: stdout.lossy }
+  }
+
+  private async runWsl(target: WslWorkspacePath, args: readonly string[], options: GitRunOptions): Promise<GitRunResult> {
+    const timeout = AbortSignal.timeout(this.limits.timeoutMs)
+    const signal = AbortSignal.any([options.signal, timeout])
+    const environment: Record<string, string | undefined> = {
+      // The explicit env arguments below replace the ambient repository configuration.
+      GIT_CONFIG: undefined, GIT_CONFIG_COUNT: '0', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
+      LC_ALL: 'C', ...options.env,
+    }
+    const envArgs: string[] = []
+    for (const [key, value] of Object.entries(environment)) {
+      if (value === undefined) continue
+      envArgs.push(`${key}=${WSL_PATH_ENV.has(key) ? windowsPathToWsl(value) : value}`)
+    }
+    const handle = this.subprocess.spawn({
+      argv: [this.wslExecutable as string, '-d', target.distro, '--cd', target.linuxPath, '--exec',
+        '/usr/bin/env', '-u', 'GIT_CONFIG', ...envArgs,
+        'git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args],
+      cwd: process.cwd(),
+      stdio: {
+        stdin: options.stdin === undefined ? 'ignore' : { data: options.stdin },
+        stdout: { maxBytes: options.maxBytes ?? this.limits.outputMaxBytes },
+        stderr: { maxBytes: STDERR_TAIL_BYTES },
+      },
+      graceMs: TERMINATE_GRACE_MS,
+      signal,
     })
     const outcome = await handle.done
     if (signal.aborted) {
@@ -132,7 +178,9 @@ export async function locateGitWorkspace(
 ): Promise<GitWorkspace | null> {
   const found = await git.run(['rev-parse', '--show-toplevel', '--absolute-git-dir', '--git-path', 'objects'], { cwd, signal })
   if (found.exitCode === 128 && /not a git repository/i.test(found.stderr)) return null
-  const lines = ok(found, 'git rev-parse').stdout.split('\n').map(line => resolve(cwd, line))
+  const target = parseWslWorkspacePath(cwd)
+  const lines = ok(found, 'git rev-parse').stdout.split('\n').map(line =>
+    target === undefined ? resolve(cwd, line) : wslPathToUnc(target.distro, line))
   const [root, gitDir, repositoryObjects] = lines as [string, string, string]
   // git reports the canonical root; compare the private directory in the same spelling.
   const directory = await canonicalPath(await scratch())

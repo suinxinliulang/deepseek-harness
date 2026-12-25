@@ -10,11 +10,14 @@ import {
 } from './git.ts'
 import { canonicalPath, compareDisplay, displayPathOf, durablePathOf, isInside, isTemporaryPath, temporaryRoots, toPosix } from './paths.ts'
 import type { WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff } from './types.ts'
+import { parseWslWorkspacePath } from './wsl.ts'
 
 /** Facts shared by every recorder of one plugin instance. */
 export interface RecorderEnvironment {
   /** Resolves to the runner, or null when git is unavailable and no snapshot is taken. */
   git: Promise<GitRunner | null>
+  /** Resolves the WSL git runner on first use for a WSL workspace directory. */
+  wslGit?: () => Promise<GitRunner | null>
   /** Directory that receives each Session's temporary directory. */
   tempRoot: string
   /** Maximum files carried by one summary. */
@@ -295,7 +298,7 @@ export class TurnRecorder {
   private async locate(cwd: string, signal: AbortSignal): Promise<Repository | null> {
     const located = this.repositories.get(cwd)
     if (located !== undefined) return located
-    const git = await this.env.git
+    const git = parseWslWorkspacePath(cwd) === undefined ? await this.env.git : await this.env.wslGit?.() ?? null
     if (git === null) return null
     const workspace = await locateGitWorkspace(git, cwd, () => this.scratchDir(), signal)
     if (workspace === null) return null
