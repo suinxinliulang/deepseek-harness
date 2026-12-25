@@ -150,7 +150,7 @@ async function spawnCommand(
 ): Promise<SubprocessHandle> {
   signal.throwIfAborted()
   const wsl = parseWslWorkspacePath(cwd)
-  if (wsl !== undefined) return spawnWslCommand(ctx, config, argv, wsl, signal, env, stdout)
+  if (wsl !== undefined) return spawnWslCommand(ctx, config, policy, argv, wsl, signal, env, stdout)
   const program = await ctx.subprocess.resolveExecutable(argv[0], undefined, signal)
   const command = [program, ...argv.slice(1)]
   const wrapped = policy.mode === 'danger-full-access'
@@ -176,6 +176,7 @@ async function spawnCommand(
 async function spawnWslCommand(
   ctx: Context,
   config: ProcessConfig,
+  policy: SandboxExecutionPolicy,
   argv: readonly [string, ...string[]],
   target: WslWorkspacePath,
   signal: AbortSignal,
@@ -191,14 +192,33 @@ async function spawnWslCommand(
     if (value !== undefined) envArgs.push(`${key}=${wslEnvironmentValue(key, value)}`)
   }
   signal.throwIfAborted()
+  const command = argv.map(argument => windowsPathToWsl(argument))
+  const confined = wslSandboxArgv(policy)
   return ctx.subprocess.spawn({
     argv: [wslExecutable, '-d', target.distro, '--cd', target.linuxPath, '--exec',
-      '/usr/bin/env', '-u', 'GIT_CONFIG', ...envArgs, ...argv.map(argument => windowsPathToWsl(argument))],
+      '/usr/bin/env', '-u', 'GIT_CONFIG', ...envArgs, ...(confined === undefined ? [] : [...confined, '--']), ...command],
     cwd: process.cwd(),
     signal,
     graceMs: config.graceMs,
     stdio: { stdin: 'ignore', stdout, stderr: { maxBytes: config.maxOutputBytes } },
   })
+}
+
+/**
+ * Bubblewrap arguments for the WSL command, mirroring the daemon's confined
+ * workspace-write and read-only profiles with paths translated to Linux.
+ * @param policy - the Session's file-effect policy on the Windows Host.
+ * @returns the runner prefix including its trailing `--`, or undefined for danger-full-access.
+ */
+function wslSandboxArgv(policy: SandboxExecutionPolicy): string[] | undefined {
+  if (policy.mode === 'danger-full-access') return undefined
+  const args = ['/usr/bin/bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent']
+  if (policy.mode === 'workspace-write') {
+    args.push('--tmpfs', '/tmp')
+    const roots = new Set([policy.workspaceRoot, ...policy.additionalWritableRoots ?? []].map(windowsPathToWsl))
+    for (const root of roots) args.push('--bind', root, root)
+  }
+  return args
 }
 
 /**

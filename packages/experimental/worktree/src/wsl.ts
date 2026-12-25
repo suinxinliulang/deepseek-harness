@@ -1,6 +1,4 @@
-/** WSL path, host, output, and directory helpers for the worktree service. */
-import { mkdir, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+/** WSL path, host, and output helpers for the worktree service. */
 
 /** Linux identity parsed from a WSL Workspace's Windows UNC bridge path. */
 export interface WslWorkspacePath {
@@ -102,27 +100,4 @@ export function isWslHostForDirectory(hostId: string, directory: string): boolea
   } catch {
     return false
   }
-}
-
-/**
- * Allocate a WSL worktree pool and its new checkout directory through the UNC bridge.
- * The same exclusive directory creation the local Node helper performs applies to
- * the shared filesystem; the new pool receives its self-ignoring `.gitignore`.
- * @param poolPath - UNC path of the Worktree pool.
- * @param destination - UNC path of the checkout to create.
- * @returns once both directories exist; an existing destination rejects.
- */
-export async function prepareWslDirectory(poolPath: string, destination: string): Promise<void> {
-  await mkdir(dirname(poolPath), { recursive: true })
-  let created = false
-  try {
-    await mkdir(poolPath)
-    created = true
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code !== 'EEXIST' || !(await stat(poolPath)).isDirectory()) throw error
-  }
-  if (created) await writeFile(join(poolPath, '.gitignore'), '*\n', { flag: 'wx' })
-  await mkdir(dirname(destination), { recursive: true })
-  await mkdir(destination)
 }

@@ -30,7 +30,7 @@ import { CREATED_RECORD, ENTERED_RECORD, worktreeProjection } from './projection
 import type { WorktreeProjectionState } from './projection.ts'
 import { checkoutIdentity, registration, removeCheckout } from './removal.ts'
 import type { GitScan } from './removal.ts'
-import { isWslHostForDirectory, parseWslWorkspacePath, prepareWslDirectory } from './wsl.ts'
+import { isWslHostForDirectory, parseWslWorkspacePath } from './wsl.ts'
 import {
   changesSessionWorktree, messageOf, occupiedWorktree, REQUEST_RECORD, sessionWorktreeProjection, WorktreeCreations,
 } from './session-worktree.ts'
@@ -919,9 +919,16 @@ export class WorktreeService extends Service {
     signal: AbortSignal,
   ): Promise<void> {
     if (parseWslWorkspacePath(repositoryRoot) !== undefined) {
-      signal.throwIfAborted()
-      await prepareWslDirectory(poolPath, path)
-      signal.throwIfAborted()
+      const script = [
+        'set -eu',
+        'root="$1"; destination="$2"',
+        'mkdir -p "$(dirname "$root")"',
+        'if mkdir "$root" 2>/dev/null; then printf "*\\n" > "$root/.gitignore"; elif [ ! -d "$root" ]; then exit 1; fi',
+        'mkdir -p "$(dirname "$destination")"',
+        'mkdir "$destination"',
+      ].join('\n')
+      await runCommand(this.ctx, this.config, policy, repositoryRoot,
+        ['/bin/bash', '-eu', '-c', script, '--', poolPath, path], signal)
       return
     }
     await runCommand(this.ctx, this.config, policy, repositoryRoot,
